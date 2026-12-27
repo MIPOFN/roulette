@@ -1,0 +1,152 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, user-scalable=no">
+<script src="https://telegram.org/js/telegram-web-app.js"></script>
+<title>Рулетка</title>
+<style>
+  body { margin:0; background:#1b1b2f; color:#fff; font-family:sans-serif; text-align:center; }
+  #balance { font-size:20px; margin:12px 0 4px; }
+  #wrap { position:relative; width:300px; height:300px; margin:10px auto; }
+  #pointer { position:absolute; top:-6px; left:50%; transform:translateX(-50%);
+             width:0; height:0; border-left:12px solid transparent;
+             border-right:12px solid transparent; border-top:22px solid gold; z-index:2; }
+  #wheel { transition: transform 4s cubic-bezier(.1,.7,.1,1); }
+  #result { height:28px; font-size:18px; margin:6px; }
+  .row { display:flex; justify-content:center; gap:8px; margin:8px; flex-wrap:wrap; }
+  button { border:2px solid transparent; border-radius:10px; padding:10px 14px;
+           font-size:16px; color:#fff; background:#33355a; }
+  button.sel { border-color:gold; }
+  .red { background:#c0272d; } .black { background:#111; } .green { background:#1a8f3c; }
+  #num { width:60px; font-size:16px; padding:8px; border-radius:8px; border:none; text-align:center; }
+  #spin { background:gold; color:#000; font-weight:bold; width:80%; padding:14px; }
+</style>
+</head>
+<body>
+<div id="balance"></div>
+<div id="wrap">
+  <div id="pointer"></div>
+  <canvas id="wheel" width="300" height="300"></canvas>
+</div>
+<div id="result"></div>
+
+<div>Фишка</div>
+<div class="row" id="chips"></div>
+
+<div>Ставка на</div>
+<div class="row" id="kinds">
+  <button class="red" data-k="red">Красное</button>
+  <button class="black" data-k="black">Чёрное</button>
+  <button class="green" data-k="green">Зелёное 0</button>
+  <button data-k="number">Число</button>
+  <input id="num" type="number" min="0" max="31" value="7">
+</div>
+
+<button id="spin">Крутить</button>
+
+<script>
+const tg = window.Telegram && Telegram.WebApp;
+if (tg) { tg.ready(); tg.expand(); }
+
+const N = 32;
+const SECTOR = 360 / N;
+const colorOf = n => n === 0 ? "green" : (n % 2 === 1 ? "red" : "black");
+const colors = { red:"#c0272d", black:"#151515", green:"#1a8f3c" };
+
+let balance = 1000, chip = 10, kind = "red", rotation = 0, spinning = false;
+
+// рисуем колесо
+const cv = document.getElementById("wheel");
+const ctx = cv.getContext("2d");
+const c = 150, r = 145, a = Math.PI * 2 / N;
+for (let k = 0; k < N; k++) {
+  const start = -Math.PI/2 + k*a;
+  ctx.beginPath();
+  ctx.moveTo(c, c);
+  ctx.arc(c, c, r, start, start + a);
+  ctx.fillStyle = colors[colorOf(k)];
+  ctx.fill();
+  ctx.strokeStyle = "#444";
+  ctx.stroke();
+  ctx.save();
+  ctx.translate(c, c);
+  ctx.rotate(start + a/2 + Math.PI/2);
+  ctx.fillStyle = "#fff";
+  ctx.font = "bold 14px sans-serif";
+  ctx.textAlign = "center";
+  ctx.fillText(k, 0, -r + 22);
+  ctx.restore();
+}
+
+// фишки
+const chipsBox = document.getElementById("chips");
+[1, 5, 10, 25, 100].forEach(v => {
+  const b = document.createElement("button");
+  b.textContent = v;
+  if (v === chip) b.classList.add("sel");
+  b.onclick = () => {
+    chip = v;
+    [...chipsBox.children].forEach(x => x.classList.remove("sel"));
+    b.classList.add("sel");
+  };
+  chipsBox.appendChild(b);
+});
+
+// тип ставки
+const kindBtns = document.querySelectorAll("#kinds button");
+kindBtns.forEach(b => {
+  if (b.dataset.k === kind) b.classList.add("sel");
+  b.onclick = () => {
+    kind = b.dataset.k;
+    kindBtns.forEach(x => x.classList.remove("sel"));
+    b.classList.add("sel");
+  };
+});
+
+function showBalance() {
+  document.getElementById("balance").textContent = "Фишек: " + balance;
+}
+showBalance();
+
+document.getElementById("spin").onclick = () => {
+  if (spinning) return;
+  if (chip > balance) {
+    document.getElementById("result").textContent = "Не хватает фишек";
+    return;
+  }
+  let pickedNumber = null;
+  if (kind === "number") {
+    pickedNumber = parseInt(document.getElementById("num").value, 10);
+    if (isNaN(pickedNumber) || pickedNumber < 0 || pickedNumber > 31) {
+      document.getElementById("result").textContent = "Число от 0 до 31";
+      return;
+    }
+  }
+  spinning = true;
+  balance -= chip;
+  showBalance();
+  document.getElementById("result").textContent = "";
+
+  const win = Math.floor(Math.random() * N);
+  const target = (((-(win + 0.5) * SECTOR) % 360) + 360) % 360;
+  rotation = Math.floor(rotation / 360) * 360 + 360 * 5 + target;
+  cv.style.transform = "rotate(" + rotation + "deg)";
+
+  setTimeout(() => {
+    let payout = 0;
+    if (kind === "number" && win === pickedNumber) payout = chip * 32;
+    else if (kind === "green" && win === 0) payout = chip * 32;
+    else if ((kind === "red" || kind === "black") && colorOf(win) === kind) payout = chip * 2;
+
+    balance += payout;
+    showBalance();
+    const names = { red:"красное", black:"чёрное", green:"зелёное" };
+    document.getElementById("result").textContent =
+      "Выпало " + win + ", " + names[colorOf(win)] + ". " + (payout ? "Выигрыш " + payout : "Не повезло");
+    spinning = false;
+  }, 4200);
+};
+</script>
+</body>
+</html>
